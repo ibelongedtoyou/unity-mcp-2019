@@ -33,7 +33,7 @@ ProBuilder、Visual Effect Graph、模型导入器等属于可选能力。缺少
 **Add package from git URL...**，输入：
 
 ```text
-https://github.com/ibelongedtoyou/unity-mcp-2019.git#v0.3.0
+https://github.com/ibelongedtoyou/unity-mcp-2019.git#v0.3.1
 ```
 
 本地开发时选择 **Add package from disk...**，然后选择包根目录的
@@ -70,7 +70,23 @@ MCP 客户端可以修改场景、资源、构建设置和客户端配置，也�
 [Documentation~/index.md](Documentation~/index.md)。
 发布标签前请按 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) 逐项检查。
 
-## 验证
+## 代码修改与 Reload Scene
+
+MCP 修改脚本或 Shader 前会检查已加载场景及 Prefab Stage，写入后只导入修改的
+代码资源。显式执行 `refresh_unity` 前，如果打开的场景在磁盘上发生变化且没有
+未保存内容，会逐个安全重载，保留其他已加载场景。仅有未保存内容、磁盘未变的
+场景不会被重载。内存和磁盘同时变化时返回 `scene_reload_required`，需要先解决冲突。
+
+修改后读取 `mcpforunity://editor/state`，通过 `editor.active_scene.is_dirty` 和
+`editor.scene_refresh` 查看场景、Prefab Stage、待执行导入及延迟失败信息。
+“已安排导入”不代表导入已完成。若结果包含 `FileWritten=true`，代码已写入，解决
+状态中报告的问题后只重试导入，避免重复应用修改。
+
+此保护适用于 MCP 管理的修改和刷新。外部工具触发 Unity Auto Refresh 时可能早于
+MCP 检查；已经弹出的原生 Reload Scene 窗口和 Prefab Stage 冲突仍需在 Unity 中
+处理。桥接不会自动点击任意弹窗或丢弃未保存内容。纯代码修改不会重载未变的场景。
+
+## 验证命令
 
 ```powershell
 python "Tools~/validate_release.py"

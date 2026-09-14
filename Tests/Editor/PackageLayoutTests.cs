@@ -21,17 +21,19 @@ namespace UnityMcp2019.Tests
             Assert.IsTrue(File.Exists(Path.Combine(package.resolvedPath, "Tools~", "server.py")));
         }
 
+        /// <summary>Checks the installed package and bridge against the supported release baseline.</summary>
         [Test]
         public void ManifestTargetsUnity2019AndMatchesImplementationVersion()
         {
             PackageInfo package = FindPackage();
             Assert.IsNotNull(package);
+            // Read the installed manifest rather than assuming the checkout is what Unity loaded.
             PackageManifest manifest = JsonUtility.FromJson<PackageManifest>(
                 File.ReadAllText(Path.Combine(package.resolvedPath, "package.json")));
             Assert.AreEqual(PackageName, manifest.name);
-            Assert.AreEqual("0.3.0", manifest.version);
+            Assert.AreEqual("0.3.1", manifest.version);
             Assert.AreEqual("2019.4", manifest.unity);
-            Assert.AreEqual("0.3.0", Mcp2019Bridge.BridgeVersion);
+            Assert.AreEqual("0.3.1", Mcp2019Bridge.BridgeVersion);
         }
 
         [Test]

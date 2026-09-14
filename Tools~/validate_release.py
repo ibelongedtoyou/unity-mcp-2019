@@ -53,6 +53,7 @@ def load_server():
     return module
 
 
+# Check the release layout, version consistency and accidental local data before publishing.
 def validate() -> list[str]:
     errors: list[str] = []
     for relative in REQUIRED_FILES:
@@ -67,7 +68,7 @@ def validate() -> list[str]:
 
     if manifest.get("name") != "com.ibelongedtoyou.unity-mcp-2019":
         errors.append("Unexpected package name.")
-    if manifest.get("version") != "0.3.0":
+    if manifest.get("version") != "0.3.1":
         errors.append("Unexpected package version.")
     if manifest.get("unity") != "2019.4":
         errors.append("Package must target Unity 2019.4.")

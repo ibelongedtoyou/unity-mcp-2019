@@ -2,6 +2,16 @@
 
 All notable changes are documented here. Versions follow Semantic Versioning.
 
+## [0.3.1] - 2026-09-14
+
+### Fixed
+
+- Check scene state before source edits; import changed scripts/shaders without
+  a whole-project asset refresh. Reload externally changed clean scenes before
+  an MCP refresh and report dirty-scene conflicts without discarding work.
+- Expose scene dirty state and deferred import errors through `editor/state`;
+  distinguish source files already written from unsuccessful import scheduling.
+
 ## [0.3.0] - 2026-08-28
 
 ### Added

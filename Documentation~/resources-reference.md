@@ -9,7 +9,7 @@ information.
 
 | URI | Returned information |
 | --- | --- |
-| `mcpforunity://editor/state` | Canonical readiness, compile/update/play state, active scene, and Unity version. |
+| `mcpforunity://editor/state` | Canonical readiness, compile/update/play state, active scene dirty flag, `editor.scene_refresh` (loaded scene disk changes, Prefab Stage, pending imports, last error), and Unity version. |
 | `mcpforunity://custom-tools` | Project-scoped custom tool registrations. |
 | `mcpforunity://editor/active-tool` | Current Unity transform/editor tool. |
 | `mcpforunity://editor/prefab-stage` | Current Prefab isolation-stage state. |

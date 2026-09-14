@@ -5,7 +5,7 @@
 Use **Window > Package Manager > Add package from git URL...**:
 
 ```text
-https://github.com/ibelongedtoyou/unity-mcp-2019.git#v0.3.0
+https://github.com/ibelongedtoyou/unity-mcp-2019.git#v0.3.1
 ```
 
 For maximum Unity 2019.4 compatibility, `package.json` remains at the Git

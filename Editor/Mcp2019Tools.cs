@@ -13,7 +13,7 @@ namespace UnityMcp2019
     internal static class Mcp2019ToolRouter
     {
         private const int ConsoleCapacity = 500;
-        private const string ImplementationVersion = "0.3.0";
+        private const string ImplementationVersion = "0.3.1";
         private static readonly object ConsoleLock = new object();
         private static readonly List<ConsoleRecord> ConsoleRecords = new List<ConsoleRecord>();
 
@@ -26,6 +26,7 @@ namespace UnityMcp2019
         {
         }
 
+        /// <summary>Routes authenticated bridge commands on the Unity main thread.</summary>
         internal static string Execute(string method, string argumentsJson)
         {
             switch (method)
@@ -34,6 +35,10 @@ namespace UnityMcp2019
                     return JsonUtility.ToJson(Ping());
                 case "editor_state":
                     return JsonUtility.ToJson(GetEditorState());
+                case "prepare_script_edit":
+                    return JsonUtility.ToJson(Mcp2019SceneRefreshGuard.Prepare());
+                case "delete_script_asset":
+                    return JsonUtility.ToJson(DeleteScriptAsset(Parse<RefreshArguments>(argumentsJson)));
                 case "read_console":
                     return JsonUtility.ToJson(ReadConsole(Parse<ReadConsoleArguments>(argumentsJson)));
                 case "clear_console":
@@ -129,9 +134,12 @@ namespace UnityMcp2019
             };
         }
 
+        /// <summary>Includes loaded-scene conflicts and deferred refresh failures in readiness.</summary>
         private static EditorStateResult GetEditorState()
         {
             Scene scene = SceneManager.GetActiveScene();
+            // This snapshot also includes additive scenes and the current Prefab Stage.
+            Mcp2019SceneRefreshGuard.RefreshState refresh = Mcp2019SceneRefreshGuard.GetStatus();
             return new EditorStateResult
             {
                 UnityVersion = Application.unityVersion,
@@ -139,7 +147,9 @@ namespace UnityMcp2019
                 IsPaused = EditorApplication.isPaused,
                 IsCompiling = EditorApplication.isCompiling,
                 IsUpdating = EditorApplication.isUpdating,
-                ReadyForTools = !EditorApplication.isCompiling && !EditorApplication.isUpdating,
+                ReadyForTools = !EditorApplication.isCompiling && !EditorApplication.isUpdating &&
+                    !refresh.ExternalSceneChanges && !refresh.RefreshPending && string.IsNullOrEmpty(refresh.LastError),
+                SceneRefresh = refresh,
                 ActiveSceneName = scene.IsValid() ? scene.name : string.Empty,
                 ActiveScenePath = scene.IsValid() ? scene.path : string.Empty,
                 ActiveSceneIsDirty = scene.IsValid() && scene.isDirty,
@@ -440,24 +450,62 @@ namespace UnityMcp2019
             };
         }
 
+        /// <summary>Preflights scenes, then imports only requested scripts or safely refreshes all assets.</summary>
         private static ScheduledResult ScheduleAssetRefresh(RefreshArguments arguments)
         {
+            Mcp2019SceneRefreshGuard.Prepare();
+            // Validate paths before acknowledging the operation; callers cannot import arbitrary files.
+            if (arguments.AssetPaths != null)
+                foreach (string path in arguments.AssetPaths) ValidateScriptAssetPath(path);
+            Mcp2019SceneRefreshGuard.RefreshPending = true;
             EditorApplication.delayCall += delegate
             {
-                AssetDatabase.Refresh();
-                if (string.Equals(arguments.Compile, "request", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(arguments.Compile, "force", StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    CompilationPipeline.RequestScriptCompilation();
+                    // Disk or dirty state can change between scheduling and the next Editor update.
+                    Mcp2019SceneRefreshGuard.Prepare();
+                    if (arguments.AssetPaths != null)
+                    {
+                        foreach (string path in arguments.AssetPaths)
+                            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                    }
+                    else AssetDatabase.Refresh();
+                    if (string.Equals(arguments.Compile, "request", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(arguments.Compile, "force", StringComparison.OrdinalIgnoreCase))
+                        CompilationPipeline.RequestScriptCompilation();
                 }
+                catch (Exception error) { Mcp2019SceneRefreshGuard.RecordFailure(error); }
+                finally { Mcp2019SceneRefreshGuard.RefreshPending = false; }
             };
 
             return new ScheduledResult
             {
                 Scheduled = true,
                 Action = "refresh_assets",
-                Message = "AssetDatabase.Refresh was scheduled for the next editor update."
+                Message = "Scene checks passed; asset import scheduled. Poll editor/state for completion or scene_reload_required."
             };
+        }
+
+        /// <summary>Deletes a code asset through Unity to avoid a subsequent whole-project refresh.</summary>
+        private static ScheduledResult DeleteScriptAsset(RefreshArguments arguments)
+        {
+            Mcp2019SceneRefreshGuard.Prepare();
+            if (arguments.AssetPaths == null || arguments.AssetPaths.Length != 1)
+                throw new ArgumentException("Exactly one script asset path is required.");
+            string path = arguments.AssetPaths[0]; // Includes the matching meta file in Unity's deletion.
+            ValidateScriptAssetPath(path);
+            if (!AssetDatabase.DeleteAsset(path)) throw new IOException("Unity failed to delete: " + path);
+            return new ScheduledResult { Scheduled = false, Action = "delete_script_asset", Message = "Deleted " + path };
+        }
+
+        /// <summary>Restricts targeted source imports/deletes to C# and shader files inside Assets.</summary>
+        private static void ValidateScriptAssetPath(string path)
+        {
+            string root = Path.GetFullPath(Application.dataPath) + Path.DirectorySeparatorChar;
+            if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/", StringComparison.Ordinal) ||
+                !Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase) ||
+                !(path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".shader", StringComparison.OrdinalIgnoreCase)))
+                throw new ArgumentException("Expected an Assets-relative C# or shader path.");
         }
 
         private static ScheduledResult SchedulePlayMode(PlayModeArguments arguments)
@@ -723,6 +771,7 @@ namespace UnityMcp2019
         [Serializable]
         private sealed class RefreshArguments
         {
+            public string[] AssetPaths;
             public string Mode;
             public string Scope;
             public string Compile;
@@ -741,6 +790,7 @@ namespace UnityMcp2019
         [Serializable]
         private sealed class EditorStateResult
         {
+            public Mcp2019SceneRefreshGuard.RefreshState SceneRefresh;
             public string UnityVersion;
             public bool IsPlaying;
             public bool IsPaused;

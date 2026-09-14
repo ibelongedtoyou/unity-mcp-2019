@@ -4,7 +4,7 @@
 
 - [x] `package.json` is at the repository root.
 - [x] Package name is `com.ibelongedtoyou.unity-mcp-2019`.
-- [x] Package, Python server, and Unity bridge versions are `0.3.0`.
+- [x] Package, Python server, and Unity bridge versions are `0.3.1`.
 - [x] Minimum Unity version is `2019.4`.
 - [x] MIT license and upstream attribution are included.
 - [x] No project-specific paths, identities, or credentials are bundled.
@@ -25,7 +25,7 @@ These are intentionally performed only when publishing:
 2. Confirm installation URLs point to
    `https://github.com/ibelongedtoyou/unity-mcp-2019.git`.
 3. Push the default branch.
-4. Create the annotated tag `v0.3.0` and a release from `CHANGELOG.md`.
+4. Create the annotated tag `v0.3.1` and a release from `CHANGELOG.md`.
 5. In a separate Unity `2019.4.28f1` project, install the exact tagged Git URL
    and rerun the diagnostics.
 

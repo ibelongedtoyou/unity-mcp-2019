@@ -37,7 +37,7 @@ In Unity, open **Window > Package Manager**, choose **Add package from git
 URL...**, and enter:
 
 ```text
-https://github.com/ibelongedtoyou/unity-mcp-2019.git#v0.3.0
+https://github.com/ibelongedtoyou/unity-mcp-2019.git#v0.3.1
 ```
 
 For local development, choose **Add package from disk...** and select this
@@ -90,6 +90,27 @@ HTTP endpoint. Review [SECURITY.md](SECURITY.md) before enabling it.
 
 Provider-backed generation is opt-in and can transmit prompts or source assets
 to the selected third-party provider. No provider credentials are bundled.
+
+## Script edits and Reload Scene prompts
+
+MCP script/shader edits check loaded scenes and Prefab Stage before writing.
+They import the changed source asset instead of refreshing the entire project.
+Before an explicit `refresh_unity`, externally changed **clean** scenes are
+reloaded individually, preserving other loaded scenes. Unchanged dirty scenes
+are retained. A scene changed both in memory and on disk blocks the operation
+with `scene_reload_required`; resolve that conflict before retrying.
+
+After edits, read `mcpforunity://editor/state`: `editor.active_scene.is_dirty`
+and `editor.scene_refresh` expose loaded-scene changes, Prefab Stage state,
+pending imports and deferred failures. A scheduled import is not a completed
+import. If the result says `FileWritten=true`, retry the import after resolving
+the reported issue, not the source edit.
+
+This protects MCP-managed edits and refreshes. External tools can still trigger
+Unity's native Auto Refresh before MCP runs its check. An already-open native
+Reload Scene dialog, or Prefab Stage conflict, must be resolved in Unity; the
+bridge does not click arbitrary dialogs or discard unsaved work. Code-only edits
+do not require reloading an unchanged scene.
 
 ## Validate
 

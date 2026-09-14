@@ -24,7 +24,7 @@ namespace UnityMcp2019
         private const int LastPort = 6439;
         private const int MaxRequestsPerUpdate = 16;
         private const int MaxRequestCharacters = 1024 * 1024;
-        internal const string BridgeVersion = "0.3.0";
+        internal const string BridgeVersion = "0.3.1";
 
         private static readonly ConcurrentQueue<PendingRequest> PendingRequests =
             new ConcurrentQueue<PendingRequest>();
@@ -63,6 +63,7 @@ namespace UnityMcp2019
             Initialize();
         }
 
+        /// <summary>Initializes scene tracking and the bridge once per Editor domain.</summary>
         private static void Initialize()
         {
             if (initialized)
@@ -71,6 +72,7 @@ namespace UnityMcp2019
             }
 
             initialized = true;
+            Mcp2019SceneRefreshGuard.Initialize();
             Mcp2019ToolRouter.EnsureInitialized();
             EditorApplication.update += ProcessPendingRequests;
             EditorApplication.quitting += Stop;

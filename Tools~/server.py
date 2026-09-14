@@ -31,7 +31,7 @@ from urllib.request import Request, urlopen
 
 
 SERVER_NAME = "unity-mcp-2019"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.3.1"
 RUNTIME_DIRECTORY_NAME = "UnityMcp2019"
 LATEST_PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS = {
@@ -1564,6 +1564,7 @@ class McpServer:
             return key
         return key[0].lower() + key[1:]
 
+    # Dispatch file-based tools, checking Unity scene state before source mutations.
     def _call_local_tool(
         self,
         name: str,
@@ -1624,18 +1625,17 @@ class McpServer:
                 raise ValueError("contents must be a string.")
             if path.exists():
                 raise ValueError(f"Script already exists: {self._asset_path(path)}")
+            self.bridge.call("prepare_script_edit", {}, cancelled)
             self._write_text_atomic(path, contents)
-            refresh = self.bridge.call("refresh_assets", {}, cancelled)
+            refresh = self._import_written_script(path, cancelled)
             return self._script_result("Script created.", path, contents, refresh)
         if name == "delete_script":
             path = self._resolve_project_file(arguments.get("uri"), require_cs=True)
             if not path.is_file():
                 raise ValueError(f"Script does not exist: {self._asset_path(path)}")
-            path.unlink()
-            meta_path = Path(str(path) + ".meta")
-            if meta_path.is_file():
-                meta_path.unlink()
-            refresh = self.bridge.call("refresh_assets", {}, cancelled)
+            refresh = self.bridge.call(
+                "delete_script_asset", {"AssetPaths": [self._asset_path(path)]}, cancelled
+            )
             return {
                 "success": True,
                 "message": "Script deleted.",
@@ -1882,6 +1882,7 @@ class McpServer:
             "data": {"groups": groups, "visibleToolCount": len(self._visible_tools())},
         }
 
+    # Keep legacy script operations on the same scene-safe import path as create_script.
     def _manage_script(
         self, arguments: dict[str, Any], cancelled: threading.Event
     ) -> dict[str, Any]:
@@ -1922,8 +1923,9 @@ class McpServer:
                         + " : MonoBehaviour\n    {\n    }\n}\n"
                     )
                 contents = body
+            self.bridge.call("prepare_script_edit", {}, cancelled)
             self._write_text_atomic(path, contents)
-            refresh = self.bridge.call("refresh_assets", {}, cancelled)
+            refresh = self._import_written_script(path, cancelled)
             return self._script_result("Script created.", path, contents, refresh)
         if action == "delete":
             return self._call_local_tool(
@@ -1931,6 +1933,7 @@ class McpServer:
             )
         raise ValueError("manage_script action must be create, read, or delete.")
 
+    # Import only the shader being edited; preserve unrelated scene changes.
     def _manage_shader(
         self, arguments: dict[str, Any], cancelled: threading.Event
     ) -> dict[str, Any]:
@@ -1968,8 +1971,9 @@ class McpServer:
             validation = self._validate_script_text(path, contents, "basic", True)
             if not validation["success"]:
                 raise ValueError("Shader source failed structural validation.")
+            self.bridge.call("prepare_script_edit", {}, cancelled)
             self._write_text_atomic(path, contents)
-            refresh = self.bridge.call("refresh_assets", {}, cancelled)
+            refresh = self._import_written_script(path, cancelled)
             return self._script_result(
                 "Shader created." if action == "create" else "Shader updated.",
                 path,
@@ -1979,11 +1983,9 @@ class McpServer:
         if action == "delete":
             if not path.is_file():
                 raise ValueError(f"Shader does not exist: {self._asset_path(path)}")
-            path.unlink()
-            meta = Path(str(path) + ".meta")
-            if meta.is_file():
-                meta.unlink()
-            refresh = self.bridge.call("refresh_assets", {}, cancelled)
+            refresh = self.bridge.call(
+                "delete_script_asset", {"AssetPaths": [self._asset_path(path)]}, cancelled
+            )
             return {
                 "success": True,
                 "message": "Shader deleted.",
@@ -3291,6 +3293,7 @@ class McpServer:
             mapped["HasScenes"] = True
         return self.bridge.call("manage_build", mapped, cancelled)
 
+    # Validate edits and preflight the Editor before committing any source changes.
     def _script_apply_edits(
         self, arguments: dict[str, Any], cancelled: threading.Event
     ) -> dict[str, Any]:
@@ -3365,11 +3368,15 @@ class McpServer:
                 + json.dumps(validation["data"].get("diagnostics", []), ensure_ascii=False)
             )
 
+        self.bridge.call("prepare_script_edit", {}, cancelled)
+        # The preflight can reload Unity; preserve a concurrent editor's source changes.
+        if self._read_project_text(path) != contents:
+            raise ValueError("stale_file: Script changed during scene preflight; re-read before editing.")
         self._write_text_atomic(path, updated)
         refresh_mode = str(options.get("refresh") or "immediate").lower()
         refresh = None
         if refresh_mode not in {"none", "false", "deferred"}:
-            refresh = self.bridge.call("refresh_assets", {}, cancelled)
+            refresh = self._import_written_script(path, cancelled)
         result = self._script_result(
             "Structured script edits applied.", path, updated, refresh
         )
@@ -3791,6 +3798,7 @@ class McpServer:
             },
         }
 
+    # Apply atomic text edits only after scene conflicts have been checked.
     def _apply_text_edits(
         self, arguments: dict[str, Any], cancelled: threading.Event
     ) -> dict[str, Any]:
@@ -3833,8 +3841,12 @@ class McpServer:
         validation = self._validate_script_text(path, updated, "basic", True)
         if not validation["success"]:
             raise ValueError("Edited script failed structural validation.")
+        self.bridge.call("prepare_script_edit", {}, cancelled)
+        # Revalidate after waiting for Unity, before replacing the file atomically.
+        if self._read_project_text(path) != contents:
+            raise ValueError("stale_file: Script changed during scene preflight; re-read before editing.")
         self._write_text_atomic(path, updated)
-        refresh = self.bridge.call("refresh_assets", {}, cancelled)
+        refresh = self._import_written_script(path, cancelled)
         return self._script_result("Text edits applied.", path, updated, refresh)
 
     def _validate_script_text(
@@ -4016,6 +4028,26 @@ class McpServer:
             if os.path.exists(temporary_name):
                 os.unlink(temporary_name)
 
+    # Report a saved file separately from a failed import so an agent will not reapply the edit.
+    def _import_written_script(
+        self, path: Path, cancelled: threading.Event
+    ) -> dict[str, Any]:
+        # ImportAsset avoids the global scene scan previously triggered by every code edit.
+        try:
+            return self.bridge.call(
+                "refresh_assets", {"AssetPaths": [self._asset_path(path)]}, cancelled
+            )
+        except BridgeError as error:
+            return {
+                "Scheduled": False,
+                "FileWritten": True,
+                "Error": str(error),
+                "RecommendedNextAction": (
+                    "The file is already written. Read editor/state and resolve the reported "
+                    "scene conflict or wait for compilation, then retry the import, not the edit."
+                ),
+            }
+
     def _script_result(
         self, message: str, path: Path, contents: str, refresh: Any
     ) -> dict[str, Any]:
@@ -4115,6 +4147,7 @@ class McpServer:
         finally:
             self._unregister_request(request_id)
 
+    # Preserve Unity scene safety diagnostics in the upstream-compatible resource envelope.
     def _normalize_resource_result(self, uri: str, result: Any) -> dict[str, Any]:
         if uri == "mcpforunity://editor/state" and isinstance(result, dict):
             now_ms = int(time.time() * 1000)
@@ -4128,6 +4161,17 @@ class McpServer:
                 blocking.append("compiling")
             if updating:
                 blocking.append("asset_refresh")
+            # These fields are optional so older bridges remain readable during an upgrade.
+            scene_refresh = result.get("SceneRefresh") or {}
+            scene_conflict = bool(scene_refresh.get("ExternalSceneChanges"))
+            refresh_error = str(scene_refresh.get("LastError") or "")
+            if scene_conflict:
+                blocking.append("scene_reload_required")
+            if scene_refresh.get("RefreshPending"):
+                blocking.append("asset_refresh_pending")
+            if refresh_error:
+                blocking.append("asset_refresh_failed")
+            ready = ready and not blocking
             project_hash = hashlib.sha256(
                 str(self.project).lower().encode("utf-8")
             ).hexdigest()[:8]
@@ -4154,7 +4198,9 @@ class McpServer:
                         "active_scene": {
                             "path": result.get("ActiveScenePath"),
                             "name": result.get("ActiveSceneName"),
+                            "is_dirty": bool(result.get("ActiveSceneIsDirty", False)),
                         },
+                        "scene_refresh": self._lower_camel_value(scene_refresh),
                     },
                     "activity": {
                         "phase": phase,
@@ -4178,8 +4224,13 @@ class McpServer:
                     "advice": {
                         "ready_for_tools": ready,
                         "blocking_reasons": blocking,
-                        "recommended_retry_after_ms": 0 if ready else 500,
-                        "recommended_next_action": "none" if ready else "retry_later",
+                        "recommended_retry_after_ms": 0 if ready or scene_conflict or refresh_error else 500,
+                        "recommended_next_action": (
+                            "refresh_unity" if scene_conflict and scene_refresh.get("CanAutoReload") else
+                            "resolve_scene_changes" if scene_conflict else
+                            "inspect_refresh_error" if refresh_error else
+                            "none" if ready else "retry_later"
+                        ),
                     },
                     "staleness": {"age_ms": 0, "is_stale": False},
                 },

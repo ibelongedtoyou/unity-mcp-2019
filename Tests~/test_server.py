@@ -23,9 +23,10 @@ class ServerContractTests(unittest.TestCase):
     def setUpClass(cls):
         cls.server = load_server()
 
+    # Pin the public identity and runtime metadata to this patch release.
     def test_public_identity_and_version(self):
         self.assertEqual("unity-mcp-2019", self.server.SERVER_NAME)
-        self.assertEqual("0.3.0", self.server.SERVER_VERSION)
+        self.assertEqual("0.3.1", self.server.SERVER_VERSION)
         self.assertEqual("UnityMcp2019", self.server.RUNTIME_DIRECTORY_NAME)
 
     def test_product_runtime_names_are_consistent(self):
